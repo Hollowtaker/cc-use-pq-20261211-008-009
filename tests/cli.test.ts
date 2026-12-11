@@ -87,3 +87,36 @@ test('无效文本行都不会创建部分采集件',async t=>{
   assert.match(rejected.message,/2/);
   assert.deepEqual(await readdir(p),['rows.jsonl']);
 });
+
+test('联合过渡复核与逐路现场确认在命令行可复现',async t=>{
+  const p=await mkdtemp(join(tmpdir(),'cue-joint-'));
+  t.after(()=>rm(p,{recursive:true,force:true}));
+  const reel=join(p,'show.tcd');
+  const room=join(p,'hall.json');
+  await writeFile(reel,wire(score()));
+  await writeFile(room,JSON.stringify(venueInput));
+  const joint=cli(['joint',reel,room,'opening']);
+  assert.equal(joint.report.status,'violations');
+  assert.deepEqual(joint.report.intervals[0].lanes,['front','music']);
+  assert.equal(joint.handoffEligible,false);
+  const narrow=cli(['joint',reel,room,'opening','--from','0','--until','300']);
+  assert.ok(narrow.report.overrun.total>0);
+  const tail=cli(['joint',reel,room,'opening','--from','1000']);
+  assert.deepEqual(tail.report.window,{from:1000,until:3000});
+  const head=cli(['joint',reel,room,'opening','--until','250']);
+  assert.deepEqual(head.report.window,{from:0,until:250});
+  const wide=cli(['joint',reel,room,'opening','--capacity','2']);
+  assert.equal(wide.report.status,'clean');
+  assert.equal(wide.handoffEligible,true);
+  const stage=cli(['stage',reel,room,'opening','--at','300,400,900']);
+  assert.deepEqual(stage.times,[300,400,900]);
+  assert.equal(stage.agrees,true);
+  assert.equal(stage.slices[1].paused,true);
+  assert.equal(stage.slices[1].hold,5);
+  assert.ok(stage.slices.every((slice:{lanes:{planned:number;played:number}[]})=>
+    slice.lanes.every(lane=>lane.planned===lane.played)));
+  assert.equal(cli(['stage',reel,room,'opening','--at','300,300,'],2).code,'usage');
+  const clean=cli(['joint',reel,room,'finale']);
+  assert.equal(clean.report.status,'clean');
+  assert.equal(clean.handoffEligible,true);
+});

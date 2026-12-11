@@ -33,8 +33,22 @@ try {
   const preview=cli(['preview',damaged,room,'opening','--at','250']);
   assert.equal(preview.status,'held');
   assert.ok(preview.sockets.every((row:{level:number})=>row.level===0));
+  // 联合过渡：单独一路都能通过，合起来在共享换场窗口内才暴露
+  const joint=cli(['joint',healthy,room,'opening']);
+  assert.equal(joint.report.status,'violations');
+  assert.equal(joint.report.individuallyClear,true);
+  assert.equal(joint.handoffEligible,false);
+  assert.deepEqual(joint.report.intervals[0].lanes,['front','music']);
+  const roomy=cli(['joint',healthy,room,'opening','--capacity','2']);
+  assert.equal(roomy.report.status,'clean');
+  assert.equal(roomy.handoffEligible,true);
+  const stage=cli(['stage',damaged,room,'opening']);
+  assert.equal(stage.agrees,true);
+  assert.equal(stage.handoffEligible,false);
+  assert.ok(stage.reasons.includes('media-gap'),'坏节目仍是待核查状态');
   console.log(JSON.stringify({verified:true,healthyProgram:normal.program,unaffectedProgram:good.program,
-    affectedProgram:'opening',blocked:held.code,checks:'original-replay-and-damage-isolation'}));
+    affectedProgram:'opening',blocked:held.code,jointStatus:joint.report.status,
+    jointSlices:stage.slices.length,checks:'original-replay-damage-isolation-and-joint-window'}));
 } finally {
   await rm(dir,{recursive:true,force:true});
 }

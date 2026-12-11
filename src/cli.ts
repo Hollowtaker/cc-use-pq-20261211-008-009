@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import { supplement, supplemental } from './desk/dispatch.js';
 import { compare } from './desk/compare.js';
 import { chapterOf, handoff, verify } from './desk/handoff.js';
+import { jointFor, fitStaged, staged } from './desk/joint-review.js';
 import { collectReview, pick, schedule } from './desk/route.js';
 import { covering, trace } from './desk/trace.js';
 import { projectVenue, venue } from './desk/venue.js';
@@ -16,6 +17,8 @@ const commands={
   trace:'REEL.tcd PROGRAM [--from N --until N]',
   excerpt:'REEL.tcd --from N --until N',
   preview:'REEL.tcd VENUE.json PROGRAM --at MS',
+  joint:'REEL.tcd VENUE.json PROGRAM [--from MS --until MS --capacity N]',
+  stage:'REEL.tcd VENUE.json PROGRAM [--at MS ...]',
   schedule:'REEL.tcd VENUE.json [--gap MS] [--at MS]',
   issue:'REEL.tcd VENUE.json PROGRAM OUTPUT.json',
   verify:'REEL.tcd VENUE.json PACKET.json',
@@ -27,6 +30,11 @@ function requirePaths(positions:string[],n:number):void {
 function option(value:string|undefined, min:number,max:number):number {
   if (!value || !/^(0|[1-9][0-9]*)$/.test(value)) fail('usage','选项需要合法整数');
   return integer(Number(value),min,max);
+}
+function optionList(value:string|undefined):string[] {
+  if (value===undefined) return [];
+  if (!/^(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*$/.test(value)) fail('usage','时间片应为逗号分隔的非负整数');
+  return value.split(',');
 }
 function show(value:unknown):void {
   process.stdout.write(JSON.stringify(value,null,2)+'\n');
@@ -48,6 +56,7 @@ async function main(argv:string[]):Promise<void> {
   try {
     parsed=parseArgs({args:arguments_,allowPositionals:true,strict:true,tokens:true,options:{
       chunk:{type:'string'},at:{type:'string'},gap:{type:'string'},from:{type:'string'},until:{type:'string'},
+      capacity:{type:'string'},
     }});
   } catch {return fail('usage','命令选项无法识别');}
   const {positionals,values,tokens}=parsed;
@@ -60,10 +69,14 @@ async function main(argv:string[]):Promise<void> {
   }
   const allowed:Record<Command,string[]>={
     encode:[],inspect:['chunk'],compare:['chunk'],review:['chunk'],trace:['from','until','chunk'],
-    excerpt:['from','until'],preview:['at','chunk'],schedule:['gap','at','chunk'],issue:['chunk'],verify:['chunk'],
+    excerpt:['from','until'],preview:['at','chunk'],joint:['from','until','capacity','chunk'],
+    stage:['at','from','until','capacity','chunk'],schedule:['gap','at','chunk'],issue:['chunk'],verify:['chunk'],
   };
   if (Object.keys(values).some(flag=>!allowed[command].includes(flag))) fail('usage','此命令不支持该选项');
-  const count:Record<Command,number>={encode:2,inspect:1,compare:2,review:2,trace:2,excerpt:1,preview:3,schedule:2,issue:4,verify:3};
+  const count:Record<Command,number>={
+    encode:2,inspect:1,compare:2,review:2,trace:2,excerpt:1,preview:3,joint:3,stage:3,
+    schedule:2,issue:4,verify:3,
+  };
   requirePaths(positionals,count[command]);
   const [first,second,third,fourth]=positionals;
   const get=(key:string):string|undefined=>typeof values[key]==='string'?values[key]:undefined;
@@ -101,6 +114,19 @@ async function main(argv:string[]):Promise<void> {
   } else if (command==='preview') {
     const chapter=chapterOf(report,name(third));
     show(projectVenue(report,chapter,sheet,option(get('at'),0,chapter.duration)));
+  } else if (command==='joint'||command==='stage') {
+    const chapter=chapterOf(report,name(third));
+    const window=get('from')||get('until')?{
+      from:get('from')?option(get('from'),0,chapter.duration):0,
+      until:get('until')?option(get('until'),1,chapter.duration):chapter.duration,
+    }:undefined;
+    const capacity=get('capacity')?option(get('capacity'),1,64):undefined;
+    if (command==='joint') {
+      show(jointFor(report,name(third),sheet,window,capacity));
+    } else {
+      const times=optionList(get('at')).map(at=>option(at,0,chapter.duration));
+      show(fitStaged(staged(report,name(third),sheet,times.length?times:undefined,window,capacity)));
+    }
   } else if (command==='schedule') {
     const result=schedule(report,sheet,get('gap')?option(get('gap'),0,60000):0);
     show(get('at')?pick(result,option(get('at'),0,Number.MAX_SAFE_INTEGER)):result);
